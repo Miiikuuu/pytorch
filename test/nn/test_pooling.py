@@ -174,6 +174,43 @@ class TestPoolingNN(NNTestCase):
     _do_cuda_memory_leak_check = True
     _do_cuda_non_default_stream = True
 
+    @parametrize_test("dtype", [torch.bfloat16, torch.float16])
+    @parametrize_test("ndim", [2, 3])
+    def test_fractional_max_pool_interval_precision(self, dtype, ndim):
+        # Regression for #211844: rounded window starts can skip entire columns.
+        width = 1024 if dtype == torch.bfloat16 else 8192
+        shape = (1, 1) + (6,) * (ndim - 1) + (width,)
+        x = -torch.arange(width, device="cpu", dtype=torch.float32).to(dtype)
+        x = x.expand(shape).contiguous().requires_grad_()
+        samples = torch.full((1, 1, ndim), 0.375, device="cpu", dtype=dtype)
+        pool = F.fractional_max_pool2d if ndim == 2 else F.fractional_max_pool3d
+
+        def run(inp):
+            return pool(
+                inp,
+                3,
+                output_ratio=(0.5,) * ndim,
+                return_indices=True,
+                _random_samples=samples.to(inp.dtype),
+            )
+
+        out, indices = run(x)
+        self.assertGreaterEqual(indices.min().item(), 0)
+        self.assertLess(indices.max().item(), x.numel())
+        # Non-increasing rows make the first column of each window the maximum.
+        starts = indices.reshape(-1, width // 2)[0] % width
+        self.assertEqual(starts[0].item(), 0)
+        self.assertEqual(starts[-1].item(), width - 3)
+        self.assertLessEqual(starts.diff().max().item(), 3)
+
+        ref = x.detach().float().requires_grad_()
+        expected, expected_indices = run(ref)
+        self.assertEqual(indices, expected_indices)
+        self.assertEqual(out, expected.to(dtype))
+        out.sum().backward()
+        expected.sum().backward()
+        self.assertEqual(x.grad, ref.grad.to(dtype))
+
     def test_adaptive_pooling_size_none(self):
         for numel in (2, 3):
             for pool_type in ("Max", "Avg"):

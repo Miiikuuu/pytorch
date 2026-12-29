@@ -1,4 +1,5 @@
 #pragma once
+#include <ATen/OpMathType.h>
 #include <ATen/core/Tensor.h>
 #include <ATen/TensorUtils.h>
 #include <ATen/native/PoolingChecks.h>
@@ -14,12 +15,14 @@ inline std::vector<int64_t> generate_intervals(
     int64_t poolSize) {
   std::vector<int64_t> sequence(outputSize);
   if (outputSize > 1) {
-    scalar_t alpha = static_cast<scalar_t>(inputSize - poolSize) /
-      static_cast<scalar_t>(outputSize - 1);
+    using opmath_t = at::opmath_type<scalar_t>;
+    const opmath_t alpha = static_cast<opmath_t>(inputSize - poolSize) /
+        static_cast<opmath_t>(outputSize - 1);
+    const opmath_t offset = sample;
 
     for (const auto i : c10::irange(outputSize - 1)) {
       sequence[i] =
-        static_cast<int>((i + sample) * alpha) - static_cast<int>(sample * alpha);
+          static_cast<int>((i + offset) * alpha) - static_cast<int>(offset * alpha);
     }
   }
   if (outputSize > 0) {
